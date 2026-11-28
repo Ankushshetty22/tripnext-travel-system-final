@@ -1,0 +1,26 @@
+{
+  "name": "tripnext-travel-system",
+  "version": "2.0.0",
+  "description": "TripNext - Smart Travel Planning & Expense Management System with Interactive Itinerary, Map, Bookings, Real-Time Email Delivery, Dark/Light Mode, and Admin Portal (INR ₹ Standard)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/test_suite.js",
+    "test:e2e": "node tests/api_e2e_test.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [
+    "tripnext",
+    "travel-planner",
+    "expense-tracker",
+    "email-inbox",
+    "dark-mode",
+    "itinerary-system",
+    "use-case-implementation",
+    "sqlite",
+    "leaflet",
+    "chartjs"
+  ],
+  "author": "TripNext Engineering Team",
+  "license": "MIT"
+}
