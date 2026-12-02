@@ -1,9 +1,11 @@
-// Authentication Routes: Register, Login, Validate Credentials
-const { db, hashPassword, verifyPassword } = require('../db/database');
+// Authentication Routes: Register, Login, Validate Credentials (Supabase Edition)
+const { getSupabase, hashPassword, verifyPassword } = require('../db/supabase');
 const { generateToken, authenticate, logSystemAction } = require('../middleware/auth');
 const { isValidEmail, sanitizeString } = require('../middleware/validator');
 
-function handleAuthRoutes(req, res, pathname, method, body) {
+async function handleAuthRoutes(req, res, pathname, method, body) {
+  const supabase = getSupabase();
+
   // 1. POST /api/auth/register
   if (pathname === '/api/auth/register' && method === 'POST') {
     const { name, email, password, phone, travelStyle, preferredCurrency } = body;
@@ -19,62 +21,65 @@ function handleAuthRoutes(req, res, pathname, method, body) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+    const { data: existing } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
     if (existing) {
       return res.json({ error: 'An account with this email already exists. Please log in.' }, 409);
     }
 
     const { hash, salt } = hashPassword(password);
-    const insert = db.prepare(`
-      INSERT INTO users (name, email, password_hash, salt, role, phone, travel_style, preferred_currency, bio, status)
-      VALUES (?, ?, ?, ?, 'user', ?, ?, ?, '', 'active')
-    `);
+    const { data: user, error: insertErr } = await supabase
+      .from('users')
+      .insert({
+        name: sanitizeString(name),
+        email: cleanEmail,
+        password_hash: hash,
+        salt,
+        role: 'user',
+        phone: phone ? sanitizeString(phone) : '',
+        travel_style: travelStyle || 'Explorer',
+        preferred_currency: preferredCurrency || 'INR',
+        bio: '',
+        status: 'active'
+      })
+      .select('id, name, email, role, phone, travel_style, preferred_currency, bio, status')
+      .single();
 
-    const result = insert.run(
-      sanitizeString(name),
-      cleanEmail,
-      hash,
-      salt,
-      phone ? sanitizeString(phone) : '',
-      travelStyle || 'Explorer',
-      preferredCurrency || 'INR'
-    );
-
-    const userId = result.lastInsertRowid;
-    const user = db.prepare('SELECT id, name, email, role, phone, travel_style, preferred_currency, bio, status FROM users WHERE id = ?').get(userId);
-    const token = generateToken({ userId: user.id, email: user.email, role: user.role });
-
-    // Send Welcome Email to newly registered user
-    try {
-      const welcomeSubject = 'Welcome to TripNext! Your Account is Ready';
-      const welcomeBody = `
-        <h3 style="color: #2563eb;">Welcome to TripNext, ${user.name}!</h3>
-        <p>Your account has been successfully created. We are excited to help you plan, budget, and explore incredible destinations.</p>
-        <div style="background: #f1f5f9; padding: 15px; border-radius: 6px; margin: 15px 0;">
-          <p style="margin: 0 0 5px 0;"><strong>Registered Email:</strong> ${user.email}</p>
-          <p style="margin: 0 0 5px 0;"><strong>Phone:</strong> ${user.phone || '+91'}</p>
-          <p style="margin: 0;"><strong>Currency Standard:</strong> ₹ INR (Indian Rupee)</p>
-        </div>
-        <h4>What you can do with TripNext:</h4>
-        <ul>
-          <li><strong>Plan Trips:</strong> Generate day-wise smart itineraries across 12 destinations.</li>
-          <li><strong>Track Expenses:</strong> Monitor daily spending with budget threshold alerts in INR.</li>
-          <li><strong>Book Services:</strong> Reserve accommodations, transport, and guided tours.</li>
-          <li><strong>Email Dispatch:</strong> Share itineraries and receive booking confirmations directly in your TripNext inbox.</li>
-        </ul>
-        <p>Happy Journey!</p>
-        <p><strong>The TripNext Team</strong></p>
-      `;
-
-      db.prepare(`
-        INSERT INTO emails (user_id, sender, recipient, subject, body_html, status, email_type, is_read)
-        VALUES (?, 'welcome@tripnext.com', ?, ?, ?, 'Delivered', 'Welcome', 0)
-      `).run(user.id, user.email, welcomeSubject, welcomeBody);
-    } catch (e) {
-      console.error('[Welcome Email Error]', e);
+    if (insertErr) {
+      return res.json({ error: 'Registration failed: ' + insertErr.message }, 500);
     }
 
-    logSystemAction(userId, 'USER_REGISTER', `New user registered: ${cleanEmail}`);
+    const token = generateToken({ userId: user.id, email: user.email, role: user.role });
+
+    try {
+      await supabase.from('emails').insert({
+        user_id: user.id,
+        sender: 'welcome@tripnext.com',
+        recipient: user.email,
+        subject: 'Welcome to TripNext! Your Account is Ready',
+        body_html: `
+          <h3 style="color: #2563eb;">Welcome to TripNext, ${user.name}!</h3>
+          <p>Your account has been successfully created on TripNext (Supabase Cloud).</p>
+          <div style="background: #f1f5f9; padding: 15px; border-radius: 6px; margin: 15px 0;">
+            <p style="margin: 0 0 5px 0;"><strong>Registered Email:</strong> ${user.email}</p>
+            <p style="margin: 0 0 5px 0;"><strong>Phone:</strong> ${user.phone || '+91'}</p>
+            <p style="margin: 0;"><strong>Currency Standard:</strong> ₹ INR (Indian Rupee)</p>
+          </div>
+          <p>Happy Journey!<br><strong>The TripNext Team</strong></p>
+        `,
+        status: 'Delivered',
+        email_type: 'Welcome',
+        is_read: 0
+      });
+    } catch (e) {
+      console.error('[Welcome Email Error]', e.message);
+    }
+
+    await logSystemAction(user.id, 'USER_REGISTER', `New user registered: ${cleanEmail}`);
 
     return res.json({
       success: true,
@@ -84,7 +89,7 @@ function handleAuthRoutes(req, res, pathname, method, body) {
     }, 201);
   }
 
-  // 2. POST /api/auth/login (Includes "Validate Credentials")
+  // 2. POST /api/auth/login
   if (pathname === '/api/auth/login' && method === 'POST') {
     const { email, password } = body;
 
@@ -93,26 +98,30 @@ function handleAuthRoutes(req, res, pathname, method, body) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+    const { data: user } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', cleanEmail)
+      .maybeSingle();
 
     if (!user) {
-      logSystemAction(null, 'LOGIN_FAILED', `Failed login attempt for nonexistent user: ${cleanEmail}`);
+      await logSystemAction(null, 'LOGIN_FAILED', `Failed login attempt for nonexistent user: ${cleanEmail}`);
       return res.json({ error: 'Invalid email or password.' }, 401);
     }
 
     if (user.status === 'suspended') {
-      logSystemAction(user.id, 'LOGIN_BLOCKED', `Suspended user attempted login: ${cleanEmail}`);
+      await logSystemAction(user.id, 'LOGIN_BLOCKED', `Suspended user attempted login: ${cleanEmail}`);
       return res.json({ error: 'Your account is suspended. Please contact the administrator.' }, 403);
     }
 
     const isValid = verifyPassword(password, user.password_hash, user.salt);
     if (!isValid) {
-      logSystemAction(user.id, 'LOGIN_FAILED', `Invalid password attempt for: ${cleanEmail}`);
+      await logSystemAction(user.id, 'LOGIN_FAILED', `Invalid password attempt for: ${cleanEmail}`);
       return res.json({ error: 'Invalid email or password.' }, 401);
     }
 
     const token = generateToken({ userId: user.id, email: user.email, role: user.role });
-    logSystemAction(user.id, 'USER_LOGIN', `User logged in: ${cleanEmail}`);
+    await logSystemAction(user.id, 'USER_LOGIN', `User logged in: ${cleanEmail}`);
 
     const safeUser = {
       id: user.id,
@@ -135,18 +144,15 @@ function handleAuthRoutes(req, res, pathname, method, body) {
     });
   }
 
-  // 3. GET /api/auth/me (Validate Current Session)
+  // 3. GET /api/auth/me
   if (pathname === '/api/auth/me' && method === 'GET') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
-    return res.json({
-      success: true,
-      user: auth.user
-    });
+    return res.json({ success: true, user: auth.user });
   }
 
-  return null; // Not handled
+  return null;
 }
 
 module.exports = { handleAuthRoutes };

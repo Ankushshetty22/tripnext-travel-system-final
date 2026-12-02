@@ -384,5 +384,47 @@ const ExpenseTrackerController = {
     document.body.removeChild(link);
 
     App.showToast('Expense report exported as CSV.', 'success');
+  },
+
+  FX_RATES_TO_INR: {
+    USD: 84.50,
+    EUR: 91.20,
+    GBP: 107.40,
+    AED: 23.01,
+    JPY: 0.56,
+    CHF: 96.80,
+    IDR: 0.0054
+  },
+
+  convertCurrency() {
+    const amtInput = document.getElementById('fx-amount-input');
+    const curSelect = document.getElementById('fx-currency-select');
+    const outEl = document.getElementById('fx-inr-output');
+    if (!amtInput || !curSelect || !outEl) return 0;
+
+    const amt = parseFloat(amtInput.value) || 0;
+    const rate = this.FX_RATES_TO_INR[curSelect.value] || 84.5;
+    const inrVal = Math.round(amt * rate);
+    this.lastConvertedInr = inrVal;
+    this.lastConvertedSummary = `${amt} ${curSelect.value} @ ₹${rate}`;
+    outEl.textContent = `₹${inrVal.toLocaleString('en-IN')}`;
+    return inrVal;
+  },
+
+  applyConvertedToExpense() {
+    if (!this.currentItineraryId) {
+      App.showToast('Please select an itinerary first.', 'warning');
+      return;
+    }
+    const inrVal = this.convertCurrency();
+    this.openAddExpenseModal();
+    const amountField = document.getElementById('add-exp-amount');
+    const notesField = document.getElementById('add-exp-notes');
+    if (amountField && inrVal > 0) amountField.value = inrVal;
+    if (notesField && this.lastConvertedSummary) {
+      notesField.value = `Converted from ${this.lastConvertedSummary}`;
+    }
   }
 };
+
+window.ExpenseTrackerController = ExpenseTrackerController;

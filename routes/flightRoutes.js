@@ -1,124 +1,87 @@
-// Flight Routes: Flight Listings, Search, and Live Flight Information API
-const { db } = require('../db/database');
-const { authenticate, logSystemAction } = require('../middleware/auth');
+// Flight Routes: Flight Listings, Search, and Live Flight Information API (Supabase Edition)
+const { getSupabase } = require('../db/supabase');
 
-function handleFlightRoutes(req, res, pathname, method, body, query) {
-  // 1. GET /api/flights (Search & list flights)
+async function handleFlightRoutes(req, res, pathname, method, body, query) {
+  const supabase = getSupabase();
+
+  // 1. GET /api/flights
   if (pathname === '/api/flights' && method === 'GET') {
     const { destination, origin, cabinClass, airline, stops, maxPrice, sortBy } = query;
-    let sql = `
-      SELECT f.*, d.name as destination_name, d.country
-      FROM flights f
-      LEFT JOIN destinations d ON d.id = f.destination_id
-      WHERE 1=1
-    `;
-    const params = [];
-
-    if (destination && destination !== 'All') {
-      const cleanDest = destination.replace(/\(.*\)/, '').trim();
-      const codeMatch = destination.match(/\(([A-Z]{3})\)/);
-      const destCode = codeMatch ? codeMatch[1] : cleanDest;
-      sql += ` AND (d.name LIKE ? OR f.dest_city LIKE ? OR f.dest_code LIKE ? OR f.dest_code = ?)`;
-      params.push(`%${cleanDest}%`, `%${cleanDest}%`, `%${destination}%`, destCode);
-    }
-
-    if (origin && origin !== 'All') {
-      const cleanOrig = origin.replace(/\(.*\)/, '').trim();
-      const codeMatch = origin.match(/\(([A-Z]{3})\)/);
-      const origCode = codeMatch ? codeMatch[1] : cleanOrig;
-      sql += ` AND (f.origin_city LIKE ? OR f.origin_code LIKE ? OR f.origin_code = ?)`;
-      params.push(`%${cleanOrig}%`, `%${origin}%`, origCode);
-    }
-
-    if (cabinClass && cabinClass !== 'All') {
-      sql += ` AND f.cabin_class = ?`;
-      params.push(cabinClass);
-    }
-
-    if (airline && airline !== 'All') {
-      sql += ` AND f.airline LIKE ?`;
-      params.push(`%${airline}%`);
-    }
-
-    if (stops !== undefined && stops !== '' && stops !== 'All') {
-      sql += ` AND f.stops = ?`;
-      params.push(parseInt(stops, 10));
-    }
-
-    if (maxPrice && !isNaN(parseFloat(maxPrice))) {
-      sql += ` AND f.price <= ?`;
-      params.push(parseFloat(maxPrice));
-    }
-
-    // Sorting
-    if (sortBy === 'price_desc') {
-      sql += ` ORDER BY f.price DESC`;
-    } else if (sortBy === 'rating_desc') {
-      sql += ` ORDER BY f.rating DESC, f.price ASC`;
-    } else if (sortBy === 'duration_asc') {
-      sql += ` ORDER BY f.duration ASC, f.price ASC`;
-    } else {
-      sql += ` ORDER BY f.price ASC`; // default lowest price first
-    }
 
     try {
-      const flights = db.prepare(sql).all(...params).map(f => ({
+      // Fetch flights with joined destination metadata, then filter cleanly
+      const { data: rawFlights, error } = await supabase
+        .from('flights')
+        .select('*, destinations(name, country)');
+
+      if (error) return res.json({ error: error.message }, 500);
+
+      const allFlights = (rawFlights || []).map(f => ({
         ...f,
+        destination_name: f.destinations ? f.destinations.name : '',
+        country: f.destinations ? f.destinations.country : '',
         refundable: Boolean(f.refundable),
-        details: f.details ? JSON.parse(f.details) : {}
+        details: f.details ? (typeof f.details === 'string' ? JSON.parse(f.details) : f.details) : {}
       }));
 
-      if (flights.length === 0 && (cabinClass || stops !== undefined || airline || maxPrice)) {
-        // Fallback: If specific sub-filters yielded 0 results, return all flights on this route
-        let fallbackSql = `
-          SELECT f.*, d.name as destination_name, d.country
-          FROM flights f
-          LEFT JOIN destinations d ON d.id = f.destination_id
-          WHERE 1=1
-        `;
-        const fbParams = [];
+      const matchOriginAndDest = (f) => {
         if (destination && destination !== 'All') {
-          const cleanDest = destination.replace(/\(.*\)/, '').trim();
+          const cleanDest = destination.replace(/\(.*\)/, '').trim().toLowerCase();
           const codeMatch = destination.match(/\(([A-Z]{3})\)/);
-          const destCode = codeMatch ? codeMatch[1] : cleanDest;
-          fallbackSql += ` AND (d.name LIKE ? OR f.dest_city LIKE ? OR f.dest_code LIKE ? OR f.dest_code = ?)`;
-          fbParams.push(`%${cleanDest}%`, `%${cleanDest}%`, `%${destination}%`, destCode);
+          const destCode = (codeMatch ? codeMatch[1] : cleanDest).toLowerCase();
+          const okDest = (f.destination_name || '').toLowerCase().includes(cleanDest)
+            || (f.dest_city || '').toLowerCase().includes(cleanDest)
+            || (f.dest_code || '').toLowerCase().includes(destination.toLowerCase())
+            || (f.dest_code || '').toLowerCase() === destCode;
+          if (!okDest) return false;
         }
         if (origin && origin !== 'All') {
-          const cleanOrig = origin.replace(/\(.*\)/, '').trim();
+          const cleanOrig = origin.replace(/\(.*\)/, '').trim().toLowerCase();
           const codeMatch = origin.match(/\(([A-Z]{3})\)/);
-          const origCode = codeMatch ? codeMatch[1] : cleanOrig;
-          fallbackSql += ` AND (f.origin_city LIKE ? OR f.origin_code LIKE ? OR f.origin_code = ?)`;
-          fbParams.push(`%${cleanOrig}%`, `%${origin}%`, origCode);
+          const origCode = (codeMatch ? codeMatch[1] : cleanOrig).toLowerCase();
+          const okOrig = (f.origin_city || '').toLowerCase().includes(cleanOrig)
+            || (f.origin_code || '').toLowerCase().includes(origin.toLowerCase())
+            || (f.origin_code || '').toLowerCase() === origCode;
+          if (!okOrig) return false;
         }
-        fallbackSql += ` ORDER BY f.price ASC`;
-        const fallbackFlights = db.prepare(fallbackSql).all(...fbParams).map(f => ({
-          ...f,
-          refundable: Boolean(f.refundable),
-          details: f.details ? JSON.parse(f.details) : {}
-        }));
-        if (fallbackFlights.length > 0) {
-          return res.json({
-            success: true,
-            count: fallbackFlights.length,
-            flights: fallbackFlights,
-            fallbackNotice: 'Showing all scheduled flights available on this route.'
-          });
-        }
+        return true;
+      };
+
+      const routeMatched = allFlights.filter(matchOriginAndDest);
+      let filtered = routeMatched.filter(f => {
+        if (cabinClass && cabinClass !== 'All' && f.cabin_class !== cabinClass) return false;
+        if (airline && airline !== 'All' && !(f.airline || '').toLowerCase().includes(airline.toLowerCase())) return false;
+        if (stops !== undefined && stops !== '' && stops !== 'All' && f.stops !== parseInt(stops, 10)) return false;
+        if (maxPrice && !isNaN(parseFloat(maxPrice)) && f.price > parseFloat(maxPrice)) return false;
+        return true;
+      });
+
+      const sortList = (list) => {
+        if (sortBy === 'price_desc') return list.sort((a, b) => b.price - a.price);
+        if (sortBy === 'rating_desc') return list.sort((a, b) => (b.rating - a.rating) || (a.price - b.price));
+        if (sortBy === 'duration_asc') return list.sort((a, b) => String(a.duration).localeCompare(String(b.duration)) || (a.price - b.price));
+        return list.sort((a, b) => a.price - b.price);
+      };
+
+      if (filtered.length === 0 && routeMatched.length > 0 && (cabinClass || stops !== undefined || airline || maxPrice)) {
+        const fallbackFlights = sortList(routeMatched);
+        return res.json({
+          success: true,
+          count: fallbackFlights.length,
+          flights: fallbackFlights,
+          fallbackNotice: 'Showing all scheduled flights available on this route.'
+        });
       }
 
-      return res.json({
-        success: true,
-        count: flights.length,
-        flights
-      });
+      filtered = sortList(filtered);
+      return res.json({ success: true, count: filtered.length, flights: filtered });
     } catch (err) {
       console.error('[Flight Routes] Error querying flights:', err);
       return res.json({ error: 'Failed to retrieve flights: ' + err.message }, 500);
     }
   }
 
-  // 2. GET /api/flights/airports (Airport metadata for dropdowns)
+  // 2. GET /api/flights/airports
   if (pathname === '/api/flights/airports' && method === 'GET') {
     const origins = [
       { code: 'DEL', city: 'New Delhi', name: 'Indira Gandhi International Airport (DEL)', country: 'India' },
@@ -146,39 +109,36 @@ function handleFlightRoutes(req, res, pathname, method, body, query) {
       { code: 'ZRH', city: 'Zurich (Swiss Alps)', name: 'Zurich Airport (ZRH)', country: 'Switzerland' }
     ];
 
-    return res.json({
-      success: true,
-      origins,
-      destinations
-    });
+    return res.json({ success: true, origins, destinations });
   }
 
-  // 3. GET /api/flights/:id (Flight details by ID)
+  // 3. GET /api/flights/:id
   const singleFlightMatch = pathname.match(/^\/api\/flights\/(\d+)$/);
   if (singleFlightMatch && method === 'GET') {
     const flightId = parseInt(singleFlightMatch[1], 10);
-    try {
-      const flight = db.prepare(`
-        SELECT f.*, d.name as destination_name, d.country, d.image_url as destination_image
-        FROM flights f
-        LEFT JOIN destinations d ON d.id = f.destination_id
-        WHERE f.id = ?
-      `).get(flightId);
+    const { data: flight, error } = await supabase
+      .from('flights')
+      .select('*, destinations(name, country, image_url)')
+      .eq('id', flightId)
+      .maybeSingle();
 
-      if (!flight) {
-        return res.json({ error: 'Flight not found.' }, 404);
+    if (error) return res.json({ error: error.message }, 500);
+    if (!flight) return res.json({ error: 'Flight not found.' }, 404);
+
+    return res.json({
+      success: true,
+      flight: {
+        ...flight,
+        destination_name: flight.destinations ? flight.destinations.name : '',
+        country: flight.destinations ? flight.destinations.country : '',
+        destination_image: flight.destinations ? flight.destinations.image_url : '',
+        refundable: Boolean(flight.refundable),
+        details: flight.details ? JSON.parse(flight.details) : {}
       }
-
-      flight.refundable = Boolean(flight.refundable);
-      flight.details = flight.details ? JSON.parse(flight.details) : {};
-
-      return res.json({ success: true, flight });
-    } catch (err) {
-      return res.json({ error: 'Database error: ' + err.message }, 500);
-    }
+    });
   }
 
-  return null; // Not handled
+  return null;
 }
 
 module.exports = { handleFlightRoutes };

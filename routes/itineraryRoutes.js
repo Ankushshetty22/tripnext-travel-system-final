@@ -1,25 +1,72 @@
-// Itinerary Management Routes
-// Plan trip, Generate Itinerary, View day-wise, Manage itineraries (save, edit, delete, store in DB)
-const { db } = require('../db/database');
+// Itinerary Management Routes (Supabase Edition)
+const { getSupabase } = require('../db/supabase');
 const { authenticate, logSystemAction } = require('../middleware/auth');
 const { validateTripPlanning, sanitizeString } = require('../middleware/validator');
 
-// Algorithmic Itinerary Generator
-function generateSmartItinerary(destination, startDate, endDate, budget, preferences = [], groupType = 'Solo') {
+function buildSmartChecklistForDestination(destination = '') {
+  const d = destination.toLowerCase();
+  const base = [
+    { id: 'doc-1', category: 'Documents', label: 'Confirmed Flight / Hotel E-Vouchers (TripNext)', packed: true },
+    { id: 'doc-2', category: 'Documents', label: 'Government Photo ID (Aadhaar / PAN / Driver License)', packed: false },
+    { id: 'tech-1', category: 'Tech & Pay', label: 'UPI / RuPay / Visa Card & Power Bank (10,000mAh+)', packed: false },
+    { id: 'med-1', category: 'Health', label: 'Personal First-Aid Kit & Motion Sickness Tablets', packed: false }
+  ];
+
+  const isInternational = ['paris', 'tokyo', 'bali', 'dubai', 'santorini', 'swiss'].some(k => d.includes(k));
+  const isCold = ['manali', 'ladakh', 'swiss', 'alps', 'himalaya'].some(k => d.includes(k));
+  const isBeach = ['goa', 'bali', 'santorini', 'kerala'].some(k => d.includes(k));
+
+  if (isInternational) {
+    base.unshift(
+      { id: 'intl-1', category: 'Documents', label: 'Valid Passport (6+ Months Validity) & E-Visa Copy', packed: false },
+      { id: 'intl-2', category: 'Tech & Pay', label: 'Zero-Forex Travel Card / Local Currency Notes & Universal Adapter', packed: false }
+    );
+  }
+  if (isCold) {
+    base.push(
+      { id: 'cold-1', category: 'Apparel', label: 'Thermal Innerwear, Windproof Jacket & Woollen Gloves', packed: false },
+      { id: 'cold-2', category: 'Health', label: 'High-Altitude Lip Balm, Moisturizer & Waterproof Trekking Shoes', packed: false }
+    );
+  } else if (isBeach) {
+    base.push(
+      { id: 'beach-1', category: 'Apparel', label: 'Breathable Cotton Outfits, Swimwear & Flip-Flops', packed: false },
+      { id: 'beach-2', category: 'Health', label: 'SPF 50+ Sunscreen, UV Sunglasses & Waterproof Phone Pouch', packed: false }
+    );
+  } else {
+    base.push(
+      { id: 'city-1', category: 'Apparel', label: 'Comfortable Walking Sneakers & Heritage Temple Modest Wear', packed: false },
+      { id: 'city-2', category: 'Tech & Pay', label: 'Daypack / Crossbody Bag & Reusable Water Bottle', packed: false }
+    );
+  }
+  return base;
+}
+
+async function generateSmartItinerary(supabase, destination, startDate, endDate, budget, preferences = [], groupType = 'Solo') {
   const start = new Date(startDate);
   const end = new Date(endDate);
   const duration = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
 
-  // Retrieve destination info and recommendations
-  const destRecord = db.prepare('SELECT * FROM destinations WHERE name LIKE ?').get(`%${destination}%`) 
-    || db.prepare('SELECT * FROM destinations LIMIT 1').get();
+  let { data: destRecord } = await supabase
+    .from('destinations')
+    .select('*')
+    .ilike('name', `%${destination}%`)
+    .limit(1)
+    .maybeSingle();
+
+  if (!destRecord) {
+    const { data: firstDest } = await supabase.from('destinations').select('*').limit(1).maybeSingle();
+    destRecord = firstDest;
+  }
 
   let recs = [];
   if (destRecord) {
-    recs = db.prepare('SELECT * FROM recommendations WHERE destination_id = ?').all(destRecord.id);
+    const { data: recRows } = await supabase
+      .from('recommendations')
+      .select('*')
+      .eq('destination_id', destRecord.id);
+    recs = recRows || [];
   }
 
-  // Fallback attractions if not enough in DB
   const defaultAttractions = [
     { title: `${destination} Historic Heritage Center & Grand Plaza`, category: 'Culture', cost: 150, desc: 'Stroll through historic heritage architecture, vibrant squares, and regional artisan markets.' },
     { title: `${destination} Panoramic Viewpoint & Scenic Vista`, category: 'Attraction', cost: 350, desc: 'Ascend to the highest viewpoint for breathtaking 360-degree panoramic sights.' },
@@ -58,27 +105,27 @@ function generateSmartItinerary(destination, startDate, endDate, budget, prefere
         category: morningItem.category || 'Culture',
         cost: Math.min(morningItem.cost || 350, Math.max(100, Math.round(dailyBudget * 0.25))),
         location: `${destination} Central`,
-        desc: morningItem.desc || morningItem.description,
+        desc: morningItem.desc,
         lat: morningItem.lat,
         lng: morningItem.lng
       },
       {
         time: '01:30 PM',
-        title: `Regional Specialty Lunch & ${afternoonItem.title}`,
-        category: afternoonItem.category || 'Food',
-        cost: Math.min(afternoonItem.cost || 650, Math.max(150, Math.round(dailyBudget * 0.35))),
+        title: afternoonItem.title,
+        category: afternoonItem.category || 'Attraction',
+        cost: Math.min(afternoonItem.cost || 450, Math.max(150, Math.round(dailyBudget * 0.30))),
         location: `${destination} Arts Quarter`,
-        desc: afternoonItem.desc || afternoonItem.description,
+        desc: afternoonItem.desc,
         lat: afternoonItem.lat,
         lng: afternoonItem.lng
       },
       {
         time: '06:30 PM',
         title: eveningItem.title,
-        category: eveningItem.category || 'Activity',
-        cost: Math.min(eveningItem.cost || 900, Math.max(200, Math.round(dailyBudget * 0.35))),
+        category: eveningItem.category || 'Food',
+        cost: Math.min(eveningItem.cost || 750, Math.max(250, Math.round(dailyBudget * 0.35))),
         location: `${destination} Waterfront / Downtown`,
-        desc: eveningItem.desc || eveningItem.description,
+        desc: eveningItem.desc,
         lat: eveningItem.lat,
         lng: eveningItem.lng
       }
@@ -105,10 +152,12 @@ function generateSmartItinerary(destination, startDate, endDate, budget, prefere
   };
 }
 
-function handleItineraryRoutes(req, res, pathname, method, body, query) {
-  // 1. POST /api/itineraries/generate (Plan trip -> Generate Itinerary)
+async function handleItineraryRoutes(req, res, pathname, method, body) {
+  const supabase = getSupabase();
+
+  // 1. POST /api/itineraries/generate
   if (pathname === '/api/itineraries/generate' && method === 'POST') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
     const validation = validateTripPlanning(body);
@@ -117,7 +166,8 @@ function handleItineraryRoutes(req, res, pathname, method, body, query) {
     }
 
     const { destination, startDate, endDate, budget, preferences, groupType } = body;
-    const generated = generateSmartItinerary(
+    const generated = await generateSmartItinerary(
+      supabase,
       destination.trim(),
       startDate,
       endDate,
@@ -126,6 +176,34 @@ function handleItineraryRoutes(req, res, pathname, method, body, query) {
       groupType || 'Solo'
     );
 
+    try {
+      const title = `${generated.destination} ${generated.duration}-Day Smart Plan`;
+      const { data: inserted } = await supabase
+        .from('itineraries')
+        .insert({
+          user_id: auth.user.id,
+          title,
+          destination: generated.destination,
+          start_date: generated.startDate,
+          end_date: generated.endDate,
+          duration_days: generated.duration || 4,
+          budget_limit: generated.budget,
+          preferences: JSON.stringify(generated.preferences || []),
+          group_type: generated.groupType,
+          notes: `Generated smart plan for ${generated.destination}.`,
+          days_data: JSON.stringify(generated.days)
+        })
+        .select('id')
+        .single();
+
+      if (inserted) {
+        generated.id = inserted.id;
+        generated.title = title;
+      }
+    } catch (dbErr) {
+      console.warn('Could not auto-insert generated itinerary:', dbErr.message);
+    }
+
     return res.json({
       success: true,
       message: 'Itinerary generated successfully based on your preferences!',
@@ -133,43 +211,50 @@ function handleItineraryRoutes(req, res, pathname, method, body, query) {
     });
   }
 
-  // 2. GET /api/itineraries (List saved itineraries for user)
+  // 2. GET /api/itineraries
   if (pathname === '/api/itineraries' && method === 'GET') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
-    const itineraries = db.prepare(`
-      SELECT 
-        i.*,
-        COALESCE(SUM(e.amount), 0) as total_expenses_recorded,
-        COUNT(b.id) as total_bookings_count
-      FROM itineraries i
-      LEFT JOIN expenses e ON e.itinerary_id = i.id
-      LEFT JOIN bookings b ON b.itinerary_id = i.id
-      WHERE i.user_id = ?
-      GROUP BY i.id
-      ORDER BY i.created_at DESC
-    `).all(auth.user.id);
+    const { data: itineraries, error } = await supabase
+      .from('itineraries')
+      .select('*')
+      .eq('user_id', auth.user.id)
+      .order('created_at', { ascending: false });
 
-    const parsed = itineraries.map(item => ({
+    if (error) return res.json({ error: error.message }, 500);
+
+    const [{ data: expRows }, { data: bkRows }] = await Promise.all([
+      supabase.from('expenses').select('itinerary_id, amount').eq('user_id', auth.user.id),
+      supabase.from('bookings').select('itinerary_id').eq('user_id', auth.user.id)
+    ]);
+
+    const expByItin = {};
+    (expRows || []).forEach(e => {
+      expByItin[e.itinerary_id] = (expByItin[e.itinerary_id] || 0) + Number(e.amount || 0);
+    });
+    const bkByItin = {};
+    (bkRows || []).forEach(b => {
+      if (b.itinerary_id) bkByItin[b.itinerary_id] = (bkByItin[b.itinerary_id] || 0) + 1;
+    });
+
+    const parsed = (itineraries || []).map(item => ({
       ...item,
+      total_expenses_recorded: expByItin[item.id] || 0,
+      total_bookings_count: bkByItin[item.id] || 0,
       preferences: item.preferences ? JSON.parse(item.preferences) : [],
       days_data: item.days_data ? JSON.parse(item.days_data) : []
     }));
 
-    return res.json({
-      success: true,
-      itineraries: parsed
-    });
+    return res.json({ success: true, itineraries: parsed });
   }
 
-  // 3. POST /api/itineraries (Store Itinerary in Database)
+  // 3. POST /api/itineraries
   if (pathname === '/api/itineraries' && method === 'POST') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
     const { title, destination, startDate, endDate, budgetLimit, preferences, groupType, notes, daysData } = body;
-
     if (!title || !destination || !startDate || !endDate || !daysData) {
       return res.json({ error: 'Missing required itinerary fields (title, destination, dates, days).' }, 400);
     }
@@ -177,60 +262,65 @@ function handleItineraryRoutes(req, res, pathname, method, body, query) {
     const start = new Date(startDate);
     const end = new Date(endDate);
     const duration = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
-
-    const insert = db.prepare(`
-      INSERT INTO itineraries (user_id, title, destination, start_date, end_date, duration_days, budget_limit, preferences, group_type, notes, status, days_data)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Upcoming', ?)
-    `);
-
-    const result = insert.run(
-      auth.user.id,
-      sanitizeString(title),
-      sanitizeString(destination),
-      startDate,
-      endDate,
-      duration,
-      parseFloat(budgetLimit) || 50000,
-      JSON.stringify(preferences || []),
-      groupType || 'Solo',
-      notes ? sanitizeString(notes) : '',
-      typeof daysData === 'string' ? daysData : JSON.stringify(daysData)
-    );
-
-    const itineraryId = result.lastInsertRowid;
-
-    // Automatically create default budget limit record
     const tot = parseFloat(budgetLimit) || 50000;
-    db.prepare(`
-      INSERT OR REPLACE INTO budget_limits (itinerary_id, total_limit, stay_limit, transport_limit, food_limit, activities_limit, other_limit, alert_threshold)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 80.0)
-    `).run(itineraryId, tot, tot * 0.45, tot * 0.20, tot * 0.20, tot * 0.10, tot * 0.05);
 
-    logSystemAction(auth.user.id, 'ITINERARY_CREATED', `Saved itinerary "${title}" for destination ${destination}`);
+    const { data: inserted, error } = await supabase
+      .from('itineraries')
+      .insert({
+        user_id: auth.user.id,
+        title: sanitizeString(title),
+        destination: sanitizeString(destination),
+        start_date: startDate,
+        end_date: endDate,
+        duration_days: duration,
+        budget_limit: tot,
+        preferences: JSON.stringify(preferences || []),
+        group_type: groupType || 'Solo',
+        notes: notes ? sanitizeString(notes) : '',
+        status: 'Upcoming',
+        days_data: typeof daysData === 'string' ? daysData : JSON.stringify(daysData)
+      })
+      .select('id')
+      .single();
 
-    return res.json({
-      success: true,
-      message: 'Itinerary saved successfully to your travel dashboard.',
-      itineraryId
-    }, 201);
+    if (error) return res.json({ error: error.message }, 500);
+
+    await supabase.from('budget_limits').upsert({
+      itinerary_id: inserted.id,
+      total_limit: tot,
+      stay_limit: tot * 0.45,
+      transport_limit: tot * 0.20,
+      food_limit: tot * 0.20,
+      activities_limit: tot * 0.10,
+      other_limit: tot * 0.05,
+      alert_threshold: 80.0
+    }, { onConflict: 'itinerary_id' });
+
+    await logSystemAction(auth.user.id, 'ITINERARY_CREATED', `Saved itinerary "${title}" for destination ${destination}`);
+    return res.json({ success: true, message: 'Itinerary saved successfully to your travel dashboard.', itineraryId: inserted.id }, 201);
   }
 
-  // 4. GET /api/itineraries/:id (View Itinerary day-wise)
   const getMatch = pathname.match(/^\/api\/itineraries\/(\d+)$/);
+  // 4. GET /api/itineraries/:id
   if (getMatch && method === 'GET') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
-    const itineraryId = parseInt(getMatch[1]);
-    const item = db.prepare('SELECT * FROM itineraries WHERE id = ? AND user_id = ?').get(itineraryId, auth.user.id);
+    const itineraryId = parseInt(getMatch[1], 10);
+    const { data: item } = await supabase
+      .from('itineraries')
+      .select('*')
+      .eq('id', itineraryId)
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
 
-    if (!item) {
-      return res.json({ error: 'Itinerary not found.' }, 404);
-    }
+    if (!item) return res.json({ error: 'Itinerary not found.' }, 404);
 
-    const budget = db.prepare('SELECT * FROM budget_limits WHERE itinerary_id = ?').get(itineraryId);
-    const expenses = db.prepare('SELECT * FROM expenses WHERE itinerary_id = ? ORDER BY expense_date ASC').all(itineraryId);
-    const bookings = db.prepare('SELECT * FROM bookings WHERE itinerary_id = ? ORDER BY check_in_date ASC').all(itineraryId);
+    const [{ data: budget }, { data: expenses }, { data: bookings }] = await Promise.all([
+      supabase.from('budget_limits').select('*').eq('itinerary_id', itineraryId).maybeSingle(),
+      supabase.from('expenses').select('*').eq('itinerary_id', itineraryId).order('expense_date', { ascending: true }),
+      supabase.from('bookings').select('*').eq('itinerary_id', itineraryId).order('check_in_date', { ascending: true })
+    ]);
 
     return res.json({
       success: true,
@@ -239,77 +329,116 @@ function handleItineraryRoutes(req, res, pathname, method, body, query) {
         preferences: item.preferences ? JSON.parse(item.preferences) : [],
         days_data: item.days_data ? JSON.parse(item.days_data) : [],
         budgetLimitDetails: budget || null,
-        expenses,
-        bookings
+        expenses: expenses || [],
+        bookings: bookings || []
       }
     });
   }
 
-  // 5. PUT /api/itineraries/:id (Edit Itinerary)
+  // 5. PUT /api/itineraries/:id
   if (getMatch && method === 'PUT') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
-    const itineraryId = parseInt(getMatch[1]);
-    const existing = db.prepare('SELECT id FROM itineraries WHERE id = ? AND user_id = ?').get(itineraryId, auth.user.id);
-    if (!existing) {
-      return res.json({ error: 'Itinerary not found or unauthorized.' }, 404);
-    }
+    const itineraryId = parseInt(getMatch[1], 10);
+    const { data: existing } = await supabase
+      .from('itineraries')
+      .select('id')
+      .eq('id', itineraryId)
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+
+    if (!existing) return res.json({ error: 'Itinerary not found or unauthorized.' }, 404);
 
     const { title, budgetLimit, status, notes, daysData } = body;
+    const updates = { updated_at: new Date().toISOString() };
+    if (title) updates.title = sanitizeString(title);
+    if (budgetLimit) updates.budget_limit = parseFloat(budgetLimit);
+    if (status) updates.status = status;
+    if (notes !== undefined) updates.notes = sanitizeString(notes);
+    if (daysData) updates.days_data = typeof daysData === 'string' ? daysData : JSON.stringify(daysData);
 
-    db.prepare(`
-      UPDATE itineraries 
-      SET title = COALESCE(?, title),
-          budget_limit = COALESCE(?, budget_limit),
-          status = COALESCE(?, status),
-          notes = COALESCE(?, notes),
-          days_data = COALESCE(?, days_data),
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND user_id = ?
-    `).run(
-      title ? sanitizeString(title) : null,
-      budgetLimit ? parseFloat(budgetLimit) : null,
-      status || null,
-      notes ? sanitizeString(notes) : null,
-      daysData ? (typeof daysData === 'string' ? daysData : JSON.stringify(daysData)) : null,
-      itineraryId,
-      auth.user.id
-    );
-
+    await supabase.from('itineraries').update(updates).eq('id', itineraryId).eq('user_id', auth.user.id);
     if (budgetLimit) {
-      db.prepare('UPDATE budget_limits SET total_limit = ? WHERE itinerary_id = ?').run(parseFloat(budgetLimit), itineraryId);
+      await supabase.from('budget_limits').update({ total_limit: parseFloat(budgetLimit) }).eq('itinerary_id', itineraryId);
     }
 
-    logSystemAction(auth.user.id, 'ITINERARY_UPDATED', `Updated itinerary id: ${itineraryId}`);
-
-    return res.json({
-      success: true,
-      message: 'Itinerary updated successfully.'
-    });
+    await logSystemAction(auth.user.id, 'ITINERARY_UPDATED', `Updated itinerary id: ${itineraryId}`);
+    return res.json({ success: true, message: 'Itinerary updated successfully.' });
   }
 
-  // 6. DELETE /api/itineraries/:id (Delete Itinerary)
+  // 6. DELETE /api/itineraries/:id
   if (getMatch && method === 'DELETE') {
-    const auth = authenticate(req);
+    const auth = await authenticate(req);
     if (auth.error) return res.json({ error: auth.error }, auth.status);
 
-    const itineraryId = parseInt(getMatch[1]);
-    const existing = db.prepare('SELECT id, title FROM itineraries WHERE id = ? AND user_id = ?').get(itineraryId, auth.user.id);
-    if (!existing) {
-      return res.json({ error: 'Itinerary not found or unauthorized.' }, 404);
+    const itineraryId = parseInt(getMatch[1], 10);
+    const { data: existing } = await supabase
+      .from('itineraries')
+      .select('id, title')
+      .eq('id', itineraryId)
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+
+    if (!existing) return res.json({ error: 'Itinerary not found or unauthorized.' }, 404);
+
+    await supabase.from('itineraries').delete().eq('id', itineraryId);
+    await logSystemAction(auth.user.id, 'ITINERARY_DELETED', `Deleted itinerary "${existing.title}" (ID: ${itineraryId})`);
+    return res.json({ success: true, message: 'Itinerary deleted successfully.' });
+  }
+
+  // 7. GET & PUT /api/itineraries/:id/checklist
+  const checklistMatch = pathname.match(/^\/api\/itineraries\/(\d+)\/checklist$/);
+  if (checklistMatch && method === 'GET') {
+    const auth = await authenticate(req);
+    if (auth.error) return res.json({ error: auth.error }, auth.status);
+
+    const itineraryId = parseInt(checklistMatch[1], 10);
+    const { data: itin } = await supabase
+      .from('itineraries')
+      .select('id, destination, checklist_data')
+      .eq('id', itineraryId)
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+
+    if (!itin) return res.json({ error: 'Itinerary not found.' }, 404);
+
+    let items = [];
+    if (itin.checklist_data) {
+      try { items = JSON.parse(itin.checklist_data); } catch (e) {}
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      items = buildSmartChecklistForDestination(itin.destination);
+      await supabase.from('itineraries').update({ checklist_data: JSON.stringify(items) }).eq('id', itineraryId);
     }
 
-    db.prepare('DELETE FROM itineraries WHERE id = ?').run(itineraryId);
-    logSystemAction(auth.user.id, 'ITINERARY_DELETED', `Deleted itinerary "${existing.title}" (ID: ${itineraryId})`);
+    return res.json({ success: true, itineraryId, destination: itin.destination, checklist: items });
+  }
 
-    return res.json({
-      success: true,
-      message: 'Itinerary deleted successfully.'
-    });
+  if (checklistMatch && method === 'PUT') {
+    const auth = await authenticate(req);
+    if (auth.error) return res.json({ error: auth.error }, auth.status);
+
+    const itineraryId = parseInt(checklistMatch[1], 10);
+    const { data: itin } = await supabase
+      .from('itineraries')
+      .select('id')
+      .eq('id', itineraryId)
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+
+    if (!itin) return res.json({ error: 'Itinerary not found.' }, 404);
+
+    const checklist = Array.isArray(body.checklist) ? body.checklist : [];
+    await supabase
+      .from('itineraries')
+      .update({ checklist_data: JSON.stringify(checklist), updated_at: new Date().toISOString() })
+      .eq('id', itineraryId);
+
+    return res.json({ success: true, message: 'Checklist saved!', checklist });
   }
 
   return null;
 }
 
-module.exports = { handleItineraryRoutes };
+module.exports = { handleItineraryRoutes, buildSmartChecklistForDestination };

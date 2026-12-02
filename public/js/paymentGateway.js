@@ -407,6 +407,7 @@ const PaymentGateway = {
       }
       if (window.EmailInboxController) {
         EmailInboxController.loadEmails();
+        EmailInboxController.refreshBadge();
       }
 
       App.showToast(`🎉 Booking Confirmed & Verified! Payment of ₹${payableAmount.toLocaleString('en-IN')} Authorized.`, 'success');

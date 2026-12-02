@@ -1,13 +1,11 @@
-// WanderWise Travel System - Core Backend Server
-// Pure Node 22+ engine with zero external dependencies
+// TripNext Travel System - Core Backend Server (Supabase PostgreSQL Edition)
 const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
 const url = require('node:url');
 const net = require('node:net');
 
-// Initialize database schema and seeds
-require('./db/database');
+require('./db/supabase');
 
 const { handleAuthRoutes } = require('./routes/authRoutes');
 const { handleProfileRoutes } = require('./routes/profileRoutes');
@@ -40,7 +38,6 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf'
 };
 
-// Response helper
 function createResponseHelper(res) {
   res.json = (data, statusCode = 200) => {
     res.writeHead(statusCode, {
@@ -54,11 +51,9 @@ function createResponseHelper(res) {
   return res;
 }
 
-// Serve static files
 function serveStatic(req, res, filePath) {
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
-      // Fallback to index.html for SPA routing
       const indexFile = path.join(PUBLIC_DIR, 'index.html');
       fs.readFile(indexFile, (errIndex, content) => {
         if (errIndex) {
@@ -81,15 +76,13 @@ function serveStatic(req, res, filePath) {
       'Access-Control-Allow-Origin': '*'
     });
 
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
+    fs.createReadStream(filePath).pipe(res);
   });
 }
 
 const server = http.createServer((req, res) => {
   createResponseHelper(res);
 
-  // CORS preflight
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -106,18 +99,17 @@ const server = http.createServer((req, res) => {
   const query = parsedUrl.query;
   const method = req.method.toUpperCase();
 
-  // Handle API routes
   if (pathname.startsWith('/api/')) {
     let bodyData = '';
     req.on('data', chunk => {
       bodyData += chunk;
-      if (bodyData.length > 5 * 1024 * 1024) { // 5MB limit
+      if (bodyData.length > 5 * 1024 * 1024) {
         res.json({ error: 'Payload Too Large' }, 413);
         req.destroy();
       }
     });
 
-    req.on('end', () => {
+    req.on('end', async () => {
       let body = {};
       if (bodyData) {
         try {
@@ -128,41 +120,25 @@ const server = http.createServer((req, res) => {
       }
 
       try {
-        // Dispatch across route handlers
-        let handled = handleAuthRoutes(req, res, pathname, method, body);
-        if (handled !== null) return;
+        const handlers = [
+          () => handleAuthRoutes(req, res, pathname, method, body),
+          () => handleProfileRoutes(req, res, pathname, method, body),
+          () => handleItineraryRoutes(req, res, pathname, method, body, query),
+          () => handleRecommendationRoutes(req, res, pathname, method, body, query),
+          () => handleBookingRoutes(req, res, pathname, method, body, query),
+          () => handleFlightRoutes(req, res, pathname, method, body, query),
+          () => handlePaymentRoutes(req, res, pathname, method, body, query),
+          () => handleExpenseRoutes(req, res, pathname, method, body, query),
+          () => handleAdminRoutes(req, res, pathname, method, body, query),
+          () => handleEmailRoutes(req, res, pathname, method, body, query),
+          () => handleTestRoutes(req, res, pathname, method)
+        ];
 
-        handled = handleProfileRoutes(req, res, pathname, method, body);
-        if (handled !== null) return;
+        for (const fn of handlers) {
+          const handled = await fn();
+          if (handled !== null && handled !== false) return;
+        }
 
-        handled = handleItineraryRoutes(req, res, pathname, method, body, query);
-        if (handled !== null) return;
-
-        handled = handleRecommendationRoutes(req, res, pathname, method, body, query);
-        if (handled !== null) return;
-
-        handled = handleBookingRoutes(req, res, pathname, method, body, query);
-        if (handled !== null) return;
-
-        handled = handleFlightRoutes(req, res, pathname, method, body, query);
-        if (handled !== null && handled !== false) return;
-
-        handled = handlePaymentRoutes(req, res, pathname, method, body, query);
-        if (handled !== null && handled !== false) return;
-
-        handled = handleExpenseRoutes(req, res, pathname, method, body, query);
-        if (handled !== null) return;
-
-        handled = handleAdminRoutes(req, res, pathname, method, body, query);
-        if (handled !== null && handled !== false) return;
-
-        handled = handleEmailRoutes(req, res, pathname, method, body, query);
-        if (handled !== null && handled !== false) return;
-
-        handled = handleTestRoutes(req, res, pathname, method);
-        if (handled !== null && handled !== false) return;
-
-        // If no route matched
         return res.json({ error: `API endpoint ${method} ${pathname} not found.` }, 404);
       } catch (err) {
         console.error('[SERVER ERROR]', err);
@@ -172,56 +148,35 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Handle static assets
   let safePath = path.normalize(pathname).replace(/^(\.\.[\/\\])+/, '');
   if (safePath === '/' || safePath === '\\') {
     safePath = '/index.html';
   }
-  const filePath = path.join(PUBLIC_DIR, safePath);
-  serveStatic(req, res, filePath);
+  serveStatic(req, res, path.join(PUBLIC_DIR, safePath));
 });
 
 function getAvailablePort(desiredPort) {
   return new Promise((resolve) => {
     const tester = net.createServer();
     tester.once('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
-        resolve(getAvailablePort(desiredPort + 1));
-      } else {
-        resolve(desiredPort);
-      }
+      if (err.code === 'EADDRINUSE') resolve(getAvailablePort(desiredPort + 1));
+      else resolve(desiredPort);
     });
-    tester.once('listening', () => {
-      tester.close(() => resolve(desiredPort));
-    });
+    tester.once('listening', () => tester.close(() => resolve(desiredPort)));
     tester.listen(desiredPort);
   });
 }
 
-const requestedPort = parseInt(process.env.PORT || 3000, 10);
-
-getAvailablePort(requestedPort).then(port => {
-  server.listen(port, () => {
-    console.log('================================================================');
-    console.log(` TripNext - Smart Travel & Expense Management System (India)`);
-    if (port !== requestedPort) {
-      console.log(` [PORT NOTE] Port ${requestedPort} was in use; auto-started on http://localhost:${port}`);
+(async () => {
+  const activePort = await getAvailablePort(Number(PORT));
+  server.listen(activePort, () => {
+    console.log('\n======================================================');
+    console.log('   ✈️  TripNext Travel System (Supabase Cloud Edition)');
+    console.log(`   Server URL: http://localhost:${activePort}`);
+    console.log('   Database:   Supabase PostgreSQL (@supabase/supabase-js)');
+    if (!process.env.SUPABASE_URL || process.env.SUPABASE_URL.includes('YOUR_PROJECT')) {
+      console.log('   ⚠️  NOTE: Copy .env.example to .env and add your Supabase credentials!');
     }
-    console.log(` Server active and listening at http://localhost:${port}`);
-    console.log(` Currency:      Indian Rupees (INR / ₹)`);
-    console.log(` Destinations:  12 Handcrafted Destinations (India & Global)`);
-    console.log(` Email Inbox:   Real-time in-app delivered email messaging`);
-    console.log(` Theme Modes:   Dark Mode & Light Mode with instant toggle`);
-    console.log(` Default User:  user@tripnext.com  | Pass: User@123  | Phone: +91 98765 43210`);
-    console.log(` Default Admin: admin@tripnext.com | Pass: Admin@123 | Phone: +91 98450 12345`);
-    console.log('================================================================');
+    console.log('======================================================\n');
   });
-}).catch(err => {
-  console.error('[SERVER BOOT ERROR]', err);
-});
-
-server.on('error', (err) => {
-  console.error('[SERVER RUNTIME ERROR]', err);
-});
-
-module.exports = server;
+})();

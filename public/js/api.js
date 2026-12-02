@@ -195,6 +195,25 @@ const API = {
     return this.request(`/api/bookings/${ref}`);
   },
 
+  getCancellationPreview(ref, simulateDays = null) {
+    const q = simulateDays !== null && simulateDays !== undefined ? `?simulateDays=${encodeURIComponent(simulateDays)}` : '';
+    return this.request(`/api/bookings/${encodeURIComponent(ref)}/cancellation-preview${q}`);
+  },
+
+  cancelBooking(ref, reason = 'Change in travel plans', simulateDays = null) {
+    const payload = { reason };
+    if (simulateDays !== null && simulateDays !== undefined) payload.simulateDays = simulateDays;
+    return this.request(`/api/bookings/${encodeURIComponent(ref)}/cancel`, { method: 'POST', body: payload });
+  },
+
+  getChecklist(itineraryId) {
+    return this.request(`/api/itineraries/${itineraryId}/checklist`);
+  },
+
+  saveChecklist(itineraryId, checklist) {
+    return this.request(`/api/itineraries/${itineraryId}/checklist`, { method: 'PUT', body: { checklist } });
+  },
+
   // Expenses & Budget Limits Endpoints
   getExpenseReport(itineraryId) {
     return this.request(`/api/expenses/report/${itineraryId}`);

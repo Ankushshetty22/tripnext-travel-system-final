@@ -1,26 +1,18 @@
 {
-  "name": "tripnext-travel-system",
-  "version": "2.0.0",
-  "description": "TripNext - Smart Travel Planning & Expense Management System with Interactive Itinerary, Map, Bookings, Real-Time Email Delivery, Dark/Light Mode, and Admin Portal (INR ₹ Standard)",
+  "name": "tripnext-supabase-system",
+  "version": "2.1.0",
+  "description": "TripNext - Smart Travel Planning & Expense Management System powered by Supabase PostgreSQL",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/test_suite.js",
-    "test:e2e": "node tests/api_e2e_test.js",
+    "seed": "node db/seedSupabase.js",
+    "test": "node tests/verify_supabase_routes.js",
     "dev": "node --watch server.js"
   },
-  "keywords": [
-    "tripnext",
-    "travel-planner",
-    "expense-tracker",
-    "email-inbox",
-    "dark-mode",
-    "itinerary-system",
-    "use-case-implementation",
-    "sqlite",
-    "leaflet",
-    "chartjs"
-  ],
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "dotenv": "^16.4.5"
+  },
   "author": "TripNext Engineering Team",
   "license": "MIT"
 }

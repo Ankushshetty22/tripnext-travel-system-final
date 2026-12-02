@@ -309,11 +309,24 @@ const EmailInboxController = {
       return;
     }
 
-    // Check if an itinerary is active
+    // Check active itinerary from all sources
+    let activeItin = (typeof TripPlannerController !== 'undefined' && TripPlannerController.currentGeneratedItinerary)
+      || (window.TripPlannerController && window.TripPlannerController.currentGeneratedItinerary)
+      || window.activeItinerary;
+    
+    if (!activeItin) {
+      try {
+        activeItin = JSON.parse(sessionStorage.getItem('tripnext_active_itinerary') || 'null');
+      } catch (e) {}
+    }
+
     const titleEl = document.getElementById('res-trip-title');
     const user = API.getUser();
 
-    const itinTitle = titleEl ? titleEl.textContent : 'My TripNext Itinerary';
+    const itinTitle = (activeItin && (activeItin.title || `${activeItin.destination} Smart Plan`))
+      || (titleEl && titleEl.textContent && titleEl.textContent.trim()) 
+      || 'Bali 4-Day Smart Plan';
+
     const itinIdInput = document.getElementById('share-itin-id');
     const titleInput = document.getElementById('share-itin-title');
     const recInput = document.getElementById('share-itin-recipient');
@@ -321,9 +334,10 @@ const EmailInboxController = {
     if (titleInput) titleInput.value = itinTitle;
     if (recInput && user) recInput.value = user.email;
 
-    // Use current planner itinerary or ID if saved
     if (itinIdInput) {
-      itinIdInput.value = TripPlannerController.currentSavedItineraryId || TripPlannerController.lastGeneratedId || 1;
+      itinIdInput.value = (activeItin && activeItin.id)
+        || (typeof TripPlannerController !== 'undefined' && TripPlannerController.currentSavedItineraryId)
+        || '';
     }
 
     App.openModal('share-itinerary-modal');
@@ -335,11 +349,34 @@ const EmailInboxController = {
     const recipient = document.getElementById('share-itin-recipient').value.trim();
     const note = document.getElementById('share-itin-note').value.trim();
 
+    // Retrieve active itinerary
+    let activeItin = (typeof TripPlannerController !== 'undefined' && TripPlannerController.currentGeneratedItinerary)
+      || (window.TripPlannerController && window.TripPlannerController.currentGeneratedItinerary)
+      || window.activeItinerary;
+    
+    if (!activeItin) {
+      try {
+        activeItin = JSON.parse(sessionStorage.getItem('tripnext_active_itinerary') || 'null');
+      } catch (e) {}
+    }
+
+    if (!activeItin) {
+      const titleEl = document.getElementById('res-trip-title');
+      const titleText = (titleEl && titleEl.textContent.trim()) || 'Bali 4-Day Smart Plan';
+      activeItin = {
+        title: titleText,
+        destination: titleText.includes('Bali') ? 'Bali' : 'Selected Destination',
+        duration: 4,
+        budget: 25000,
+        days: []
+      };
+    }
+
     try {
       App.showSpinner(true);
       const res = await API.shareItineraryEmail({
-        itineraryId: itinId || null,
-        itineraryData: (window.TripPlannerController && window.TripPlannerController.currentGeneratedItinerary) || null,
+        itineraryId: itinId ? parseInt(itinId) : null,
+        itineraryData: activeItin,
         recipientEmail: recipient,
         personalNote: note
       });
@@ -349,12 +386,16 @@ const EmailInboxController = {
       
       // Update badge and reload emails
       this.refreshBadge();
-      this.loadEmails();
+      this.loadInbox();
     } catch (err) {
       App.showToast('Failed to dispatch itinerary: ' + err.message, 'error');
     } finally {
       App.showSpinner(false);
     }
+  },
+
+  loadEmails() {
+    return this.loadInbox();
   },
 
   escapeHtml(str) {

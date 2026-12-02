@@ -2469,4 +2469,24 @@ body {
   color: #0f172a; /* keep receipt crisp white with dark text like real invoice */
 }
 
+/* Booking Cancellation Simulation Pills & Checklist Dark Mode Support */
+.cancel-sim-btn.active {
+  background: var(--primary) !important;
+  color: #ffffff !important;
+  border-color: var(--primary) !important;
+}
+
+.checklist-row:hover {
+  border-color: var(--primary) !important;
+}
+
+[data-theme="dark"] .checklist-row {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] #cancel-booking-modal .data-table td {
+  color: #e2e8f0;
+}
+
 

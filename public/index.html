@@ -378,7 +378,10 @@
             </div>
             <div style="text-align:right;display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
               <span id="res-trip-budget" style="font-weight:700;font-size:1.15rem;color:var(--primary);display:block;">₹0</span>
-              <div style="display:flex;gap:6px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-outline btn-sm" id="btn-packing-checklist" onclick="TripPlannerController.openChecklistModal()" style="color:var(--secondary);border-color:var(--secondary);">
+                  🎒 Packing Checklist
+                </button>
                 <button class="btn btn-outline btn-sm" id="btn-email-itinerary" onclick="EmailInboxController.openShareModalForCurrent()" style="color:var(--primary);border-color:var(--primary);">
                   📧 Email Itinerary
                 </button>
@@ -709,12 +712,44 @@
            TAB PANE 3: MY BOOKINGS & INVOICES
            ========================================== -->
       <div id="hub-pane-bookings" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
-          <h3 style="margin:0;">My Booking Confirmations & Invoices</h3>
-          <button class="btn btn-outline btn-sm" onclick="BookingHubController.loadMyBookings()">🔄 Refresh Bookings</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 style="margin:0;">My Booking Confirmations, Cancellations & Refunds</h3>
+            <small style="color:var(--gray-500);">Manage confirmed stays & flights, preview 15-day/7-day/2-day tiered refund policies, or cancel anytime.</small>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="BookingHubController.loadMyBookings()">🔄 Refresh Bookings & Ledger</button>
         </div>
         <div id="my-bookings-list">
           <p style="text-align:center;padding:1.5rem;">Loading your confirmed bookings...</p>
+        </div>
+
+        <!-- Payment Gateway Transaction & Refund History Ledger -->
+        <div class="card" style="margin-top:2rem;">
+          <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3 class="card-title" style="margin:0;">💳 Payment Gateway & Refund Transaction Ledger</h3>
+              <small style="color:var(--gray-500);">Audit-ready history of UPI, Card & NetBanking settlements and instant refund credits.</small>
+            </div>
+            <span class="badge badge-primary" id="payment-ledger-count">0 Transactions</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Transaction ID</th>
+                  <th>Booking Ref</th>
+                  <th>Service</th>
+                  <th>Method</th>
+                  <th>Paid (INR)</th>
+                  <th>Status / Refund</th>
+                  <th>Receipt</th>
+                </tr>
+              </thead>
+              <tbody id="payment-history-tbody">
+                <tr><td colspan="7" style="text-align:center;padding:1.25rem;color:var(--gray-500);">No payment transactions recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -747,6 +782,31 @@
       <!-- Active Expense Dashboard -->
       <div id="expense-dashboard-content">
         
+        <!-- Live International Travel Currency Converter Bar -->
+        <div class="card" style="margin-bottom:1.25rem;padding:1rem 1.25rem;background:linear-gradient(135deg, rgba(13,148,136,0.06), rgba(37,99,235,0.05));border:1px solid rgba(13,148,136,0.22);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+              <strong style="font-size:0.95rem;color:var(--gray-900);display:block;">💱 Quick Foreign Currency &rarr; INR (₹) Expense Converter</strong>
+              <small style="color:var(--gray-500);font-size:0.78rem;">Instantly convert Paris (EUR), Tokyo (JPY), Dubai (AED), Bali (IDR) or Swiss (CHF) bills into INR.</small>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="number" class="form-control" id="fx-amount-input" value="100" min="1" step="any" style="width:105px;font-weight:700;" oninput="ExpenseTrackerController.convertCurrency()">
+              <select class="form-control" id="fx-currency-select" style="width:130px;" onchange="ExpenseTrackerController.convertCurrency()">
+                <option value="USD">USD ($) US Dollar</option>
+                <option value="EUR">EUR (€) Euro</option>
+                <option value="GBP">GBP (£) Pound</option>
+                <option value="AED">AED Dirham (Dubai)</option>
+                <option value="JPY">JPY (¥) Yen (Tokyo)</option>
+                <option value="CHF">CHF Franc (Swiss)</option>
+                <option value="IDR">IDR Rupiah (Bali)</option>
+              </select>
+              <span style="font-weight:700;color:var(--gray-500);">=</span>
+              <div style="background:var(--card-bg, #ffffff);border:1px solid var(--primary);border-radius:var(--radius-sm);padding:6px 12px;font-weight:800;color:var(--primary);min-width:110px;text-align:center;" id="fx-inr-output">₹8,450</div>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="ExpenseTrackerController.applyConvertedToExpense()" title="Open Log Expense pre-filled with this converted INR amount">+ Log ₹ Expense</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Budget Health Alert Banner -->
         <div id="budget-alert-box" class="alert" style="display:none;"></div>
 
@@ -1495,8 +1555,11 @@
         <button class="modal-close" data-modal-close>×</button>
       </div>
       <div class="modal-body" style="text-align:center;">
-        <div style="background:#ecfdf5;border:1px solid #10b981;border-radius:6px;padding:8px 12px;margin-bottom:12px;color:#065f46;font-size:0.92rem;font-weight:700;">
+        <div id="voucher-confirmed-banner" style="background:#ecfdf5;border:1px solid #10b981;border-radius:6px;padding:8px 12px;margin-bottom:12px;color:#065f46;font-size:0.92rem;font-weight:700;">
           🎉 Booking Confirmed & Verified! E-Voucher Issued
+        </div>
+        <div id="voucher-cancelled-banner" style="display:none;background:#fef2f2;border:1px solid #ef4444;border-radius:6px;padding:10px 12px;margin-bottom:12px;color:#991b1b;font-size:0.88rem;font-weight:600;text-align:left;">
+          🚫 <strong>Booking Cancelled</strong> — <span id="voucher-cancel-summary">Refund processed</span>
         </div>
         <div style="border:2px dashed var(--gray-300);border-radius:var(--radius-md);padding:1.5rem;background:white;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
@@ -1523,11 +1586,14 @@
           <p style="font-size:0.75rem;color:var(--gray-400);">Present this booking reference voucher or digital QR upon check-in at property.</p>
         </div>
       </div>
-      <div class="modal-footer" style="display:flex;justify-content:space-between;">
-        <button class="btn btn-outline" onclick="window.print()">🖨️ Print Voucher</button>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-outline btn-sm" onclick="window.print()">🖨️ Print Voucher</button>
+          <button type="button" class="btn btn-danger btn-sm" id="voucher-cancel-btn" onclick="BookingHubController.openCancelModalFromVoucher()">🚫 Cancel Booking</button>
+        </div>
         <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-outline" onclick="PaymentGateway.viewCurrentInvoice()">🧾 View Tax Invoice</button>
-          <button class="btn btn-primary" data-modal-close>Done ✓</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="PaymentGateway.viewCurrentInvoice()">🧾 View Tax Invoice</button>
+          <button class="btn btn-primary btn-sm" data-modal-close>Done ✓</button>
         </div>
       </div>
     </div>
@@ -1924,11 +1990,14 @@
           </p>
         </div>
       </div>
-      <div class="modal-footer" style="display:flex;justify-content:space-between;">
-        <button type="button" class="btn btn-outline" onclick="window.print()">🖨️ Print Invoice</button>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">🖨️ Print Invoice</button>
+          <button type="button" class="btn btn-danger btn-sm" id="invoice-cancel-btn" onclick="BookingHubController.openCancelModalFromInvoice()">🚫 Cancel & Refund</button>
+        </div>
         <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-outline" onclick="App.closeModal('receipt-invoice-modal');App.navigateTo('bookings-view');BookingHubController.switchMainSection('bookings');">My Bookings</button>
-          <button type="button" class="btn btn-primary" data-modal-close>Done ✓</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="App.closeModal('receipt-invoice-modal');App.navigateTo('bookings-view');BookingHubController.switchMainSection('bookings');">My Bookings</button>
+          <button type="button" class="btn btn-primary btn-sm" data-modal-close>Done ✓</button>
         </div>
       </div>
     </div>
@@ -2222,6 +2291,133 @@
             <button type="submit" class="btn btn-primary">Dispatch & Deliver Email</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MODAL 9: BOOKING CANCELLATION & TIERED REFUND CALCULATOR
+       ========================================== -->
+  <div class="modal-overlay" id="cancel-booking-modal">
+    <div class="modal-content" style="max-width:600px;max-height:92vh;display:flex;flex-direction:column;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#991b1b,#dc2626);color:white;">
+        <div>
+          <h3 style="margin:0;color:white;">🚫 Cancel Booking & Instant Refund</h3>
+          <small style="color:#fecaca;font-size:0.78rem;">Dynamic Cancellation Rules Based on Service Type & Days Before Travel</small>
+        </div>
+        <button class="modal-close" data-modal-close style="color:white;">×</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;padding:1.25rem;">
+        <!-- Booking Summary -->
+        <div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--radius-md);padding:12px 14px;margin-bottom:1rem;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+          <div>
+            <span class="badge badge-primary" id="cancel-service-type">Flight</span>
+            <h4 id="cancel-service-title" style="margin:4px 0 2px;font-size:1.05rem;">Booking Title</h4>
+            <small style="color:var(--gray-500);">Travel Date: <strong id="cancel-travel-date">2026-12-20</strong> &bull; Notice: <strong id="cancel-days-badge" style="color:var(--primary);">18 Days</strong></small>
+          </div>
+          <div style="text-align:right;">
+            <span style="font-size:0.72rem;color:var(--gray-500);display:block;">Booking Ref</span>
+            <code id="cancel-booking-ref" style="font-weight:700;color:var(--primary);font-size:0.9rem;">BK-XXX-0000</code>
+          </div>
+        </div>
+
+        <!-- Presentation Demo: Test Notice Period Window -->
+        <div style="background:rgba(37,99,235,0.06);border:1px dashed rgba(37,99,235,0.35);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:1rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <span style="font-size:0.78rem;font-weight:700;color:var(--primary);">⏱️ Policy Notice Window Preview:</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;" id="cancel-sim-pills">
+              <button type="button" class="btn btn-outline btn-sm cancel-sim-btn active" data-days="" onclick="BookingHubController.refreshCancelPreview(null, this)" style="padding:2px 8px;font-size:0.72rem;">Actual Date</button>
+              <button type="button" class="btn btn-outline btn-sm cancel-sim-btn" data-days="20" onclick="BookingHubController.refreshCancelPreview(20, this)" style="padding:2px 8px;font-size:0.72rem;">20 Days (&ge;15d)</button>
+              <button type="button" class="btn btn-outline btn-sm cancel-sim-btn" data-days="10" onclick="BookingHubController.refreshCancelPreview(10, this)" style="padding:2px 8px;font-size:0.72rem;">10 Days (7-14d)</button>
+              <button type="button" class="btn btn-outline btn-sm cancel-sim-btn" data-days="4" onclick="BookingHubController.refreshCancelPreview(4, this)" style="padding:2px 8px;font-size:0.72rem;">4 Days (2-6d)</button>
+              <button type="button" class="btn btn-outline btn-sm cancel-sim-btn" data-days="1" onclick="BookingHubController.refreshCancelPreview(1, this)" style="padding:2px 8px;font-size:0.72rem;">1 Day (&lt;48h)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Service-Specific Policy Tiers Schedule -->
+        <h4 id="cancel-policy-title" style="font-size:0.88rem;margin-bottom:6px;color:var(--gray-800);">Cancellation & Refund Tiers</h4>
+        <div class="table-responsive" style="margin-bottom:1rem;">
+          <table class="data-table" style="font-size:0.82rem;">
+            <thead>
+              <tr>
+                <th>Cancellation Notice Window</th>
+                <th>Refund %</th>
+                <th>Applicable Rule</th>
+              </tr>
+            </thead>
+            <tbody id="cancel-policy-tiers-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- Refund Amount Breakdown -->
+        <div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--radius-md);padding:12px 14px;margin-bottom:1rem;">
+          <div style="display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:4px;">
+            <span>Amount Paid Online (<span id="cancel-pay-method">UPI</span>):</span>
+            <strong id="cancel-amount-paid">₹0</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:var(--danger);margin-bottom:4px;">
+            <span>Cancellation Deduction Fee (<span id="cancel-fee-pct">0%</span>):</span>
+            <strong id="cancel-fee-amount">-₹0</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:1.1rem;color:var(--success);font-weight:800;border-top:1px dashed var(--gray-300);padding-top:6px;margin-top:4px;">
+            <span>Net Refund Credited (<span id="cancel-refund-pct">100%</span>):</span>
+            <span id="cancel-refund-amount">₹0</span>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" style="font-size:0.82rem;">Cancellation Reason</label>
+          <select class="form-control" id="cancel-reason-select">
+            <option value="Change in travel dates / plans">Change in travel dates / plans</option>
+            <option value="Found better route or stay deal">Found better route or stay deal</option>
+            <option value="Flight schedule or weather adjustment">Flight schedule or weather adjustment</option>
+            <option value="Personal or medical emergency">Personal or medical emergency</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <button type="button" class="btn btn-outline" data-modal-close>Keep Booking</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-cancel-booking" onclick="BookingHubController.confirmCancelBooking()">
+          Confirm Cancellation & Credit Refund
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MODAL 10: SMART PACKING & PRE-TRIP CHECKLIST
+       ========================================== -->
+  <div class="modal-overlay" id="packing-checklist-modal">
+    <div class="modal-content" style="max-width:560px;max-height:90vh;display:flex;flex-direction:column;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">🎒 Smart Packing & Pre-Trip Checklist</h3>
+          <small id="checklist-dest-subtitle" style="color:var(--gray-500);">Tailored for your destination</small>
+        </div>
+        <button class="modal-close" data-modal-close>×</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;padding:1.25rem;">
+        <div style="margin-bottom:1rem;">
+          <div style="display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:4px;">
+            <strong>Trip Readiness Progress</strong>
+            <strong id="checklist-progress-label" style="color:var(--primary);">0 / 0 Packed (0%)</strong>
+          </div>
+          <div class="progress-bar-bg" style="height:10px;margin:0;">
+            <div class="progress-bar-fill" id="checklist-progress-bar" style="width:0%;"></div>
+          </div>
+        </div>
+
+        <div id="checklist-items-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:1rem;"></div>
+
+        <div style="display:flex;gap:8px;margin-top:0.75rem;">
+          <input type="text" class="form-control" id="checklist-new-item-input" placeholder="Add custom packing item (e.g. DSLR Camera)..." style="flex:1;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="TripPlannerController.addCustomChecklistItem()">+ Add</button>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:space-between;">
+        <button type="button" class="btn btn-outline" data-modal-close>Close</button>
+        <button type="button" class="btn btn-primary" onclick="TripPlannerController.saveChecklistToDB()">💾 Save Checklist</button>
       </div>
     </div>
   </div>

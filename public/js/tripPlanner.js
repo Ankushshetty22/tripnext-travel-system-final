@@ -68,6 +68,13 @@ const TripPlannerController = {
       });
 
       this.currentGeneratedItinerary = res.itinerary;
+      this.currentSavedItineraryId = res.itinerary.id || null;
+      window.TripPlannerController = this;
+      window.activeItinerary = res.itinerary;
+      try {
+        sessionStorage.setItem('tripnext_active_itinerary', JSON.stringify(res.itinerary));
+      } catch (e) {}
+
       this.activeDayIndex = 0;
       this.renderDayWiseItinerary(res.itinerary);
 
@@ -231,8 +238,9 @@ const TripPlannerController = {
               </div>
             </div>
 
-            <div style="display:flex;gap:0.5rem;margin-top:1rem;border-top:1px solid var(--gray-200);padding-top:1rem;">
+            <div style="display:flex;gap:0.5rem;margin-top:1rem;border-top:1px solid var(--gray-200);padding-top:1rem;flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm" style="flex:1;" onclick="TripPlannerController.viewItineraryDetails(${item.id})">View Day Plan</button>
+              <button class="btn btn-outline btn-sm" onclick="TripPlannerController.openChecklistModal(${item.id}, '${(item.destination || '').replace(/'/g, "\\'")}')">🎒 Checklist</button>
               <button class="btn btn-outline btn-sm" onclick="ExpenseTrackerController.viewReportForItinerary(${item.id})">Expenses</button>
               <button class="btn btn-danger btn-sm" onclick="TripPlannerController.deleteItinerary(${item.id})">Delete</button>
             </div>
@@ -251,7 +259,10 @@ const TripPlannerController = {
       App.setLoading(true);
       const res = await API.getItinerary(id);
       const itin = res.itinerary;
+      this.currentSavedItineraryId = itin.id;
       this.currentGeneratedItinerary = {
+        id: itin.id,
+        title: itin.title,
         destination: itin.destination,
         duration: itin.duration_days,
         startDate: itin.start_date,
@@ -286,5 +297,101 @@ const TripPlannerController = {
     } finally {
       App.setLoading(false);
     }
+  },
+
+  currentChecklistId: null,
+  currentChecklistItems: [],
+
+  async openChecklistModal(itineraryId = null, destName = '') {
+    if (!API.isAuthenticated()) {
+      App.showToast('Please log in to view packing checklists.', 'warning');
+      App.openModal('auth-modal');
+      return;
+    }
+
+    const id = itineraryId || this.currentSavedItineraryId || (this.currentGeneratedItinerary && this.currentGeneratedItinerary.id);
+    const dest = destName || (this.currentGeneratedItinerary && this.currentGeneratedItinerary.destination) || 'Your Trip';
+
+    if (!id) {
+      App.showToast('Save or generate an itinerary first to manage its checklist.', 'warning');
+      return;
+    }
+
+    this.currentChecklistId = id;
+    const subEl = document.getElementById('checklist-dest-subtitle');
+    if (subEl) subEl.textContent = `Smart Packing & Document Checklist for ${dest}`;
+
+    try {
+      App.setLoading(true);
+      const res = await API.getChecklist(id);
+      this.currentChecklistItems = res.checklist || [];
+      this.renderChecklistItems();
+      App.openModal('packing-checklist-modal');
+    } catch (err) {
+      App.showToast('Failed to load checklist: ' + err.message, 'error');
+    } finally {
+      App.setLoading(false);
+    }
+  },
+
+  renderChecklistItems() {
+    const container = document.getElementById('checklist-items-container');
+    const progLabel = document.getElementById('checklist-progress-label');
+    const progBar = document.getElementById('checklist-progress-bar');
+    if (!container) return;
+
+    const total = this.currentChecklistItems.length;
+    const packed = this.currentChecklistItems.filter(i => i.packed).length;
+    const pct = total > 0 ? Math.round((packed / total) * 100) : 0;
+
+    if (progLabel) progLabel.textContent = `${packed} / ${total} Packed (${pct}%)`;
+    if (progBar) progBar.style.width = `${pct}%`;
+
+    container.innerHTML = this.currentChecklistItems.map((item, idx) => `
+      <label class="checklist-row ${item.packed ? 'checked' : ''}" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border:1px solid var(--gray-200);border-radius:var(--radius-sm);cursor:pointer;background:var(--gray-50);">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <input type="checkbox" ${item.packed ? 'checked' : ''} onchange="TripPlannerController.toggleChecklistItem(${idx})" style="width:16px;height:16px;accent-color:var(--primary);">
+          <span style="font-size:0.88rem;${item.packed ? 'text-decoration:line-through;color:var(--gray-400);' : 'color:var(--gray-800);font-weight:500;'}">${item.label}</span>
+        </div>
+        <span class="badge badge-outline" style="font-size:0.7rem;">${item.category || 'Essential'}</span>
+      </label>
+    `).join('');
+  },
+
+  toggleChecklistItem(idx) {
+    if (this.currentChecklistItems[idx]) {
+      this.currentChecklistItems[idx].packed = !this.currentChecklistItems[idx].packed;
+      this.renderChecklistItems();
+    }
+  },
+
+  addCustomChecklistItem() {
+    const input = document.getElementById('checklist-new-item-input');
+    if (!input || !input.value.trim()) return;
+    this.currentChecklistItems.push({
+      id: 'custom-' + Date.now(),
+      category: 'Custom',
+      label: input.value.trim(),
+      packed: false
+    });
+    input.value = '';
+    this.renderChecklistItems();
+  },
+
+  async saveChecklistToDB() {
+    if (!this.currentChecklistId) return;
+    try {
+      App.setLoading(true);
+      await API.saveChecklist(this.currentChecklistId, this.currentChecklistItems);
+      App.closeModal('packing-checklist-modal');
+      App.showToast('Packing checklist saved to database!', 'success');
+    } catch (err) {
+      App.showToast('Failed to save checklist: ' + err.message, 'error');
+    } finally {
+      App.setLoading(false);
+    }
   }
 };
+
+// Expose controller globally on window
+window.TripPlannerController = TripPlannerController;

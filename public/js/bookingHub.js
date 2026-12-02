@@ -119,8 +119,8 @@ const BookingHubController = {
   initFlightFilters() {
     const flightDateInput = document.getElementById('flight-search-date');
     if (flightDateInput && !flightDateInput.value) {
-      // Default flight search date to 1 week from today
-      const futureDate = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+      // Default flight search date to 18 days from today (eligible for early cancellation refund)
+      const futureDate = new Date(Date.now() + 18 * 86400000).toISOString().split('T')[0];
       flightDateInput.value = futureDate;
     }
   },
@@ -427,8 +427,8 @@ const BookingHubController = {
     document.getElementById('modal-flight-timing').textContent = `${flight.departure_time} - ${flight.arrival_time} (${flight.duration}, ${flight.stops === 0 ? 'Non-stop' : '1 Stop'})`;
     document.getElementById('modal-flight-fare').textContent = `₹${Number(flight.price).toLocaleString('en-IN')}`;
     
-    // Set default travel date from search date or 1 week ahead
-    const searchDate = document.getElementById('flight-search-date')?.value || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+    // Set default travel date from search date or 18 days ahead
+    const searchDate = document.getElementById('flight-search-date')?.value || new Date(Date.now() + 18 * 86400000).toISOString().split('T')[0];
     document.getElementById('modal-flight-date').value = searchDate;
     
     document.getElementById('modal-flight-pax-name').value = user?.name || '';
@@ -532,16 +532,16 @@ const BookingHubController = {
                       service.service_type === 'Hotel' ? '🏨 Premium Hotel' : service.service_type;
     document.getElementById('modal-book-type').textContent = typeLabel;
 
-    const today = new Date().toISOString().split('T')[0];
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const checkInDefault = new Date(Date.now() + 18 * 86400000).toISOString().split('T')[0];
+    const checkOutDefault = new Date(Date.now() + 20 * 86400000).toISOString().split('T')[0];
     
-    document.getElementById('modal-book-date').value = today;
+    document.getElementById('modal-book-date').value = checkInDefault;
     const checkoutEl = document.getElementById('modal-book-checkout');
-    if (checkoutEl) checkoutEl.value = tomorrow;
+    if (checkoutEl) checkoutEl.value = checkOutDefault;
     
     document.getElementById('modal-book-guests').value = '1';
     const nightsEl = document.getElementById('modal-book-nights');
-    if (nightsEl) nightsEl.value = '1';
+    if (nightsEl) nightsEl.value = '2';
 
     const itinSelect = document.getElementById('modal-book-itinerary-select');
     if (itinSelect) {
@@ -672,6 +672,7 @@ const BookingHubController = {
       const res = await API.getBookingVoucher(bookingRef);
       const b = res.booking;
       const details = b.details || {};
+      this.currentVoucherRef = b.booking_ref;
 
       const advancePaid = details.advancePaid !== undefined ? details.advancePaid : b.total_price;
       const balanceDue = details.balanceDue !== undefined ? details.balanceDue : 0;
@@ -684,7 +685,33 @@ const BookingHubController = {
       document.getElementById('voucher-guest-name').textContent = b.user_name || 'Valued Guest';
       document.getElementById('voucher-guest-count').textContent = `${b.guest_count} Person(s)`;
       document.getElementById('voucher-total').textContent = `₹${Number(b.total_price).toLocaleString('en-IN')}`;
-      document.getElementById('voucher-status').textContent = `${b.status} ✓`;
+      
+      const statusBadge = document.getElementById('voucher-status');
+      const confirmedBanner = document.getElementById('voucher-confirmed-banner');
+      const cancelledBanner = document.getElementById('voucher-cancelled-banner');
+      const cancelSummary = document.getElementById('voucher-cancel-summary');
+      const cancelBtn = document.getElementById('voucher-cancel-btn');
+
+      if (b.status === 'Cancelled') {
+        if (statusBadge) {
+          statusBadge.className = 'badge badge-danger';
+          statusBadge.textContent = 'Cancelled & Refunded';
+        }
+        if (confirmedBanner) confirmedBanner.style.display = 'none';
+        if (cancelledBanner) cancelledBanner.style.display = 'block';
+        if (cancelSummary) {
+          cancelSummary.textContent = `Refund Ref: ${details.refundRef || 'N/A'} | Refunded: ₹${Number(details.refundAmount || 0).toLocaleString('en-IN')} (${details.refundPercent || 0}%)`;
+        }
+        if (cancelBtn) cancelBtn.style.display = 'none';
+      } else {
+        if (statusBadge) {
+          statusBadge.className = 'badge badge-success';
+          statusBadge.textContent = `${b.status} ✓`;
+        }
+        if (confirmedBanner) confirmedBanner.style.display = 'block';
+        if (cancelledBanner) cancelledBanner.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+      }
 
       const advEl = document.getElementById('voucher-advance-paid');
       const balEl = document.getElementById('voucher-balance-due');
@@ -695,6 +722,117 @@ const BookingHubController = {
       App.openModal('voucher-modal');
     } catch (err) {
       App.showToast('Failed to load voucher: ' + err.message, 'error');
+    }
+  },
+
+  openCancelModalFromVoucher() {
+    if (!this.currentVoucherRef) return;
+    App.closeModal('voucher-modal');
+    this.openCancelModal(this.currentVoucherRef);
+  },
+
+  openCancelModalFromInvoice() {
+    const ref = (window.PaymentGateway && PaymentGateway.lastBookingRef) || this.currentVoucherRef;
+    if (!ref) return;
+    App.closeModal('receipt-invoice-modal');
+    this.openCancelModal(ref);
+  },
+
+  async openCancelModal(bookingRef) {
+    this.currentCancelRef = bookingRef;
+    this.currentCancelSimulateDays = null;
+
+    document.querySelectorAll('.cancel-sim-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.days === '');
+    });
+
+    await this.refreshCancelPreview(null);
+    App.openModal('cancel-booking-modal');
+  },
+
+  async refreshCancelPreview(simulateDays = null, clickedBtn = null) {
+    if (!this.currentCancelRef) return;
+    this.currentCancelSimulateDays = simulateDays;
+
+    if (clickedBtn) {
+      document.querySelectorAll('.cancel-sim-btn').forEach(b => b.classList.remove('active'));
+      clickedBtn.classList.add('active');
+    }
+
+    try {
+      const res = await API.getCancellationPreview(this.currentCancelRef, simulateDays);
+      const p = res.preview;
+      if (!p) return;
+
+      document.getElementById('cancel-service-type').textContent = p.serviceType;
+      document.getElementById('cancel-service-title').textContent = p.serviceTitle;
+      document.getElementById('cancel-travel-date').textContent = p.checkInDate;
+      document.getElementById('cancel-days-badge').textContent = `${p.daysBeforeTravel} Day(s) Notice`;
+      document.getElementById('cancel-booking-ref').textContent = p.bookingRef;
+      document.getElementById('cancel-policy-title').textContent = `${p.policyLabel} (Refund Schedule)`;
+
+      const tbody = document.getElementById('cancel-policy-tiers-tbody');
+      if (tbody && Array.isArray(p.tiers)) {
+        tbody.innerHTML = p.tiers.map(t => {
+          const isActive = p.activeTier && t.id === p.activeTier.id;
+          return `
+            <tr style="${isActive ? 'background:rgba(37,99,235,0.12);font-weight:700;outline:2px solid var(--primary);' : ''}">
+              <td>${isActive ? '👉 ' : ''}${t.label}</td>
+              <td><span class="badge ${t.refundPercent >= 80 ? 'badge-success' : t.refundPercent >= 40 ? 'badge-warning' : 'badge-danger'}">${t.refundPercent}% Refund</span></td>
+              <td><small>${t.badge}</small></td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('cancel-pay-method').textContent = p.paymentMethod;
+      document.getElementById('cancel-amount-paid').textContent = `₹${Number(p.amountPaid).toLocaleString('en-IN')}`;
+      document.getElementById('cancel-fee-pct').textContent = `${100 - p.refundPercent}%`;
+      document.getElementById('cancel-fee-amount').textContent = `-₹${Number(p.cancellationFee).toLocaleString('en-IN')}`;
+      document.getElementById('cancel-refund-pct').textContent = `${p.refundPercent}%`;
+      document.getElementById('cancel-refund-amount').textContent = `₹${Number(p.refundAmount).toLocaleString('en-IN')}`;
+
+      const confirmBtn = document.getElementById('btn-confirm-cancel-booking');
+      if (confirmBtn) {
+        if (p.alreadyCancelled) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = 'Already Cancelled';
+        } else {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = p.refundAmount > 0
+            ? `Confirm Cancellation & Refund ₹${Number(p.refundAmount).toLocaleString('en-IN')}`
+            : 'Confirm Cancellation (No Refund Window)';
+        }
+      }
+    } catch (err) {
+      App.showToast('Failed to calculate cancellation refund: ' + err.message, 'error');
+    }
+  },
+
+  async confirmCancelBooking() {
+    if (!this.currentCancelRef) return;
+    const reason = document.getElementById('cancel-reason-select')?.value || 'Change in travel plans';
+
+    try {
+      App.setLoading(true);
+      const res = await API.cancelBooking(this.currentCancelRef, reason, this.currentCancelSimulateDays);
+      App.closeModal('cancel-booking-modal');
+      App.showToast(res.message || 'Booking cancelled & refund processed!', 'success');
+
+      await this.loadMyBookings();
+      if (window.EmailInboxController) {
+        EmailInboxController.refreshBadge();
+      }
+      if (window.ExpenseTrackerController && App.currentView === 'expenses-view') {
+        ExpenseTrackerController.initExpenseView();
+      }
+      if (App.currentView === 'bookings-view') {
+        this.switchMainSection('bookings');
+      }
+    } catch (err) {
+      App.showToast('Cancellation failed: ' + err.message, 'error');
+    } finally {
+      App.setLoading(false);
     }
   },
 
@@ -710,11 +848,13 @@ const BookingHubController = {
 
       if (bookings.length === 0) {
         container.innerHTML = '<p style="text-align:center;padding:2rem;">No bookings found yet. Browse Hotels, Resorts, or Flights above to reserve your next trip.</p>';
+        await this.loadPaymentHistory();
         return;
       }
 
       let html = '';
       bookings.forEach(b => {
+        const isCancelled = b.status === 'Cancelled';
         const isFlight = b.service_type === 'Flight';
         const typeBadge = b.service_type === 'Resort' ? '<span class="badge badge-resort">🏝️ Resort</span>' :
                           b.service_type === 'Hotel' ? '<span class="badge badge-hotel">🏨 Hotel</span>' :
@@ -723,16 +863,22 @@ const BookingHubController = {
 
         const details = b.details || {};
         const isPaid = details.paymentStatus === 'Fully Paid' || details.paymentStatus === 'Paid';
-        const statusBadge = isPaid
-          ? `<span class="badge badge-success">✓ Fully Paid</span>`
-          : details.paymentStatus === 'Advance Paid (Balance Due at Check-in)'
-            ? `<span class="badge badge-warning">⚡ Advance Paid (Bal Due)</span>`
-            : `<span class="badge badge-outline">⏳ Payment Pending</span>`;
+        const statusBadge = isCancelled
+          ? `<span class="badge badge-danger">🚫 Cancelled • Refund ₹${Number(details.refundAmount || 0).toLocaleString('en-IN')} (${details.refundPercent || 0}%)</span>`
+          : isPaid
+            ? `<span class="badge badge-success">✓ Fully Paid</span>`
+            : details.paymentStatus === 'Advance Paid (Balance Due at Check-in)'
+              ? `<span class="badge badge-warning">⚡ Advance Paid (Bal Due)</span>`
+              : `<span class="badge badge-outline">⏳ Payment Pending</span>`;
+
+        const policyHint = !isCancelled
+          ? `<span class="amenity-chip" style="font-size:0.72rem;">🛡️ ${isFlight ? '90% Refund >=15d Prior' : 'Free Cancel >=15d Prior'}</span>`
+          : (details.refundRef ? `<small style="font-family:monospace;color:var(--success);font-weight:700;">Refund ID: ${details.refundRef}</small>` : '');
 
         const balanceDue = details.balanceDue || 0;
 
         let payNowBtn = '';
-        if (balanceDue > 0 || !isPaid) {
+        if (!isCancelled && (balanceDue > 0 || !isPaid)) {
           payNowBtn = `
             <button class="btn btn-primary btn-sm" onclick="PaymentGateway.openCheckout({
               id: ${b.id},
@@ -750,25 +896,32 @@ const BookingHubController = {
           `;
         }
 
+        const cancelBtn = !isCancelled
+          ? `<button class="btn btn-danger btn-sm" onclick="BookingHubController.openCancelModal('${b.booking_ref}')">🚫 Cancel & Refund</button>`
+          : '';
+
         html += `
-          <div class="card" style="margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div class="card" style="margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;${isCancelled ? 'opacity:0.82;border-left:4px solid var(--danger);' : ''}">
             <div>
               <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.25rem;flex-wrap:wrap;">
                 ${typeBadge}
                 <strong style="color:var(--gray-800);">${b.booking_ref}</strong>
                 ${statusBadge}
+                ${policyHint}
                 ${details.transactionId ? `<small style="font-family:monospace;color:var(--primary);font-size:0.75rem;">${details.transactionId}</small>` : ''}
               </div>
-              <h4 style="font-size:1.05rem;margin-bottom:0.25rem;">${b.service_title}</h4>
+              <h4 style="font-size:1.05rem;margin-bottom:0.25rem;${isCancelled ? 'text-decoration:line-through;color:var(--gray-500);' : ''}">${b.service_title}</h4>
               <p style="font-size:0.85rem;color:var(--gray-500);margin-bottom:0;">
                 📅 Travel Date: ${b.check_in_date} ${b.check_out_date && b.check_out_date !== b.check_in_date ? `to ${b.check_out_date}` : ''} |
                 Guests/Pax: ${b.guest_count} | Provider: ${b.provider_name}
               </p>
+              ${isCancelled && details.cancellationReason ? `<small style="color:var(--danger);display:block;margin-top:4px;">Reason: ${details.cancellationReason} (${details.appliedPolicyTier || 'Tier Policy'})</small>` : ''}
             </div>
             <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
               <span style="font-size:1.25rem;font-weight:700;color:var(--primary);display:block;">₹${Number(b.total_price).toLocaleString('en-IN')}</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                 ${payNowBtn}
+                ${cancelBtn}
                 <button class="btn btn-outline btn-sm" onclick="BookingHubController.showVoucherModal('${b.booking_ref}')">View Voucher 🎫</button>
               </div>
             </div>
@@ -777,8 +930,81 @@ const BookingHubController = {
       });
 
       container.innerHTML = html;
+      await this.loadPaymentHistory();
     } catch (err) {
       App.showToast('Failed to load bookings: ' + err.message, 'error');
+    }
+  },
+
+  async loadPaymentHistory() {
+    if (!API.isAuthenticated()) return;
+    const tbody = document.getElementById('payment-history-tbody');
+    const countBadge = document.getElementById('payment-ledger-count');
+    if (!tbody) return;
+
+    try {
+      const res = await API.getPaymentHistory();
+      const payments = res.payments || [];
+      if (countBadge) countBadge.textContent = `${payments.length} Transaction${payments.length === 1 ? '' : 's'}`;
+
+      if (payments.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:1.25rem;color:var(--gray-500);">No payment transactions recorded yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = payments.map(p => {
+        const pd = p.payment_details || {};
+        const isRefunded = p.payment_status.includes('Refund') || p.payment_status === 'Cancelled';
+        const statusCls = isRefunded ? 'badge-danger' : 'badge-success';
+        const refundNote = pd.refundRef ? `<div style="font-size:0.72rem;color:var(--success);margin-top:2px;">${pd.refundRef}: ₹${Number(pd.refundAmount || 0).toLocaleString('en-IN')}</div>` : '';
+
+        return `
+          <tr>
+            <td><code style="font-weight:700;color:var(--primary);">${p.transaction_id}</code></td>
+            <td><strong>${p.booking_ref}</strong></td>
+            <td>
+              <div style="font-weight:600;font-size:0.85rem;">${p.service_title}</div>
+              <small style="color:var(--gray-500);">${p.service_type}</small>
+            </td>
+            <td><span class="badge badge-outline">${p.payment_method}</span></td>
+            <td><strong style="color:var(--gray-900);">₹${Number(p.amount).toLocaleString('en-IN')}</strong></td>
+            <td>
+              <span class="badge ${statusCls}">${p.payment_status}</span>
+              ${refundNote}
+            </td>
+            <td>
+              <button class="btn btn-outline btn-sm" onclick="BookingHubController.viewPaymentReceipt('${p.transaction_id}')">🧾 Receipt</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      console.warn('Payment ledger load skipped:', e.message);
+    }
+  },
+
+  async viewPaymentReceipt(txnId) {
+    try {
+      const res = await API.getPaymentReceipt(txnId);
+      if (res.receipt && window.PaymentGateway) {
+        const r = res.receipt;
+        PaymentGateway.lastReceipt = {
+          transactionId: r.transaction_id,
+          bookingRef: r.booking_ref,
+          serviceTitle: r.service_title,
+          providerName: r.provider_name,
+          serviceType: r.service_type,
+          amount: r.amount,
+          balanceDue: r.balance_amount || 0,
+          paymentMethod: r.payment_method,
+          timestamp: r.created_at
+        };
+        PaymentGateway.lastTxnId = r.transaction_id;
+        PaymentGateway.lastBookingRef = r.booking_ref;
+        PaymentGateway.renderInvoiceReceipt(PaymentGateway.lastReceipt, r.transaction_id);
+      }
+    } catch (err) {
+      App.showToast('Failed to load receipt: ' + err.message, 'error');
     }
   }
 };
