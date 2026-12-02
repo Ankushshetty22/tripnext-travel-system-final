@@ -80,7 +80,7 @@ function serveStatic(req, res, filePath) {
   });
 }
 
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
   createResponseHelper(res);
 
   if (req.method === 'OPTIONS') {
@@ -100,25 +100,7 @@ const server = http.createServer((req, res) => {
   const method = req.method.toUpperCase();
 
   if (pathname.startsWith('/api/')) {
-    let bodyData = '';
-    req.on('data', chunk => {
-      bodyData += chunk;
-      if (bodyData.length > 5 * 1024 * 1024) {
-        res.json({ error: 'Payload Too Large' }, 413);
-        req.destroy();
-      }
-    });
-
-    req.on('end', async () => {
-      let body = {};
-      if (bodyData) {
-        try {
-          body = JSON.parse(bodyData);
-        } catch (e) {
-          return res.json({ error: 'Malformed JSON payload.' }, 400);
-        }
-      }
-
+    const dispatchApiRequest = async (body) => {
       try {
         const handlers = [
           () => handleAuthRoutes(req, res, pathname, method, body),
@@ -144,6 +126,40 @@ const server = http.createServer((req, res) => {
         console.error('[SERVER ERROR]', err);
         return res.json({ error: 'Internal Server Error', message: err.message }, 500);
       }
+    };
+
+    if (req.body !== undefined) {
+      let body = req.body;
+      if (typeof body === 'string' && body) {
+        try {
+          body = JSON.parse(body);
+        } catch (e) {
+          return res.json({ error: 'Malformed JSON payload.' }, 400);
+        }
+      }
+      dispatchApiRequest(body || {});
+      return;
+    }
+
+    let bodyData = '';
+    req.on('data', chunk => {
+      bodyData += chunk;
+      if (bodyData.length > 5 * 1024 * 1024) {
+        res.json({ error: 'Payload Too Large' }, 413);
+        req.destroy();
+      }
+    });
+
+    req.on('end', () => {
+      let body = {};
+      if (bodyData) {
+        try {
+          body = JSON.parse(bodyData);
+        } catch (e) {
+          return res.json({ error: 'Malformed JSON payload.' }, 400);
+        }
+      }
+      dispatchApiRequest(body);
     });
     return;
   }
@@ -153,7 +169,10 @@ const server = http.createServer((req, res) => {
     safePath = '/index.html';
   }
   serveStatic(req, res, path.join(PUBLIC_DIR, safePath));
-});
+}
+
+const server = http.createServer(handleRequest);
+module.exports = handleRequest;
 
 function getAvailablePort(desiredPort) {
   return new Promise((resolve) => {
@@ -167,16 +186,18 @@ function getAvailablePort(desiredPort) {
   });
 }
 
-(async () => {
-  const activePort = await getAvailablePort(Number(PORT));
-  server.listen(activePort, () => {
-    console.log('\n======================================================');
-    console.log('   ✈️  TripNext Travel System (Supabase Cloud Edition)');
-    console.log(`   Server URL: http://localhost:${activePort}`);
-    console.log('   Database:   Supabase PostgreSQL (@supabase/supabase-js)');
-    if (!process.env.SUPABASE_URL || process.env.SUPABASE_URL.includes('YOUR_PROJECT')) {
-      console.log('   ⚠️  NOTE: Copy .env.example to .env and add your Supabase credentials!');
-    }
-    console.log('======================================================\n');
-  });
-})();
+if (require.main === module) {
+  (async () => {
+    const activePort = await getAvailablePort(Number(PORT));
+    server.listen(activePort, () => {
+      console.log('\n======================================================');
+      console.log('   ✈️  TripNext Travel System (Supabase Cloud Edition)');
+      console.log(`   Server URL: http://localhost:${activePort}`);
+      console.log('   Database:   Supabase PostgreSQL (@supabase/supabase-js)');
+      if (!process.env.SUPABASE_URL || process.env.SUPABASE_URL.includes('YOUR_PROJECT')) {
+        console.log('   ⚠️  NOTE: Copy .env.example to .env and add your Supabase credentials!');
+      }
+      console.log('======================================================\n');
+    });
+  })();
+}
